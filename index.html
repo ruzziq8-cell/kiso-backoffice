@@ -1966,15 +1966,18 @@ function smpSales(ch){
   return out;
 }
 /* TikTok hides buyer usernames (c***umu94): a sample is linked to a creator only when exactly one known creator fits the visible start and end */
-function smpResolve(u,keys){const k=smpKey(u);if(!k)return null;if(!k.includes("*"))return k;
-  const m=/^([^*]*)\*+(.*)$/.exec(k);if(!m)return null;const f=keys.filter(x=>x.startsWith(m[1])&&x.endsWith(m[2])&&x.length>=m[1].length+m[2].length);return f.length===1?f[0]:null;}
+/* TikTok's own sample report (Sample Analysis – Creator List): newest file wins per creator */
+function ttSampleList(){const M=new Map();let per=null;for(const r of S.adsreports.filter(r=>r.kind==="ttsamplecr").sort((a,b)=>(a.created||0)-(b.created||0))){per=r;for(const x of r.rows||[])M.set(smpKey(x.u),{...x,from:r.from,to:r.to});}return{M,per};}
+function smpResolve(u,keys,pref){const k=smpKey(u);if(!k)return null;if(!k.includes("*"))return k;
+  const m=/^([^*]*)\*+(.*)$/.exec(k);if(!m)return null;let f=keys.filter(x=>x.startsWith(m[1])&&x.endsWith(m[2])&&x.length>=m[1].length+m[2].length);
+  if(f.length>1&&pref){const g=f.filter(x=>pref.has(x));if(g.length===1)f=g;}return f.length===1?f[0]:null;}
 function smpCreators(ch,a,b){
-  const T0=today(),SL=smpSales(ch),keys=[...SL.keys()],pm=pmap(),C=new Map();
+  const T0=today(),SL=smpSales(ch),TL=ch===TT?ttSampleList():{M:new Map()},sentSet=new Set([...TL.M].filter(([k,x])=>x.sent>0||x.req>0).map(([k])=>k)),keys=[...new Set([...SL.keys(),...TL.M.keys()])],pm=pmap(),C=new Map();
   const get=(key,shown)=>{let c=C.get(key);if(!c){c={key,shown,known:!!SL.get(key),s:[],cost:0,soap:0};C.set(key,c);}return c;};
   /* samples sent through the marketplace (Rp0 orders) */
   if(ch===TT){const U=new Map();for(const c of S.customers)if(c.ch===TT)for(const x of c.list||[])U.set(x.i,x.u);
     for(const o of ORD())if(o.channel===TT&&o.imported&&o.date>=a&&o.date<=b&&counts(o)){const t=orderTotals(o);if(t.gross>0)continue;
-      const u=U.get(o.ref)||"",k=smpResolve(u,keys),c=get(k||"?"+smpKey(u||o.ref),k||u||"(tanpa username)");c.s.push(o.date);c.cost+=(t.fee||0)+(t.hpp||0);for(const it of o.items||[])c.soap+=(+it.qty||0)*(+pm[it.productId]?.pcs||0);}}
+      const u=U.get(o.ref)||"",k=smpResolve(u,keys,sentSet),c=get(k||"?"+smpKey(u||o.ref),k||u||"(tanpa username)");c.s.push(o.date);c.cost+=(t.fee||0)+(t.hpp||0);for(const it of o.items||[])c.soap+=(+it.qty||0)*(+pm[it.productId]?.pcs||0);}}
   /* samples sent from the warehouse with the creator's username written on Barang keluar */
   for(const m of S.moves)if(isSmpMove(m)&&m.samplePlat===ch&&m.date>=a&&m.date<=b&&m.sampleTo){const names=String(m.sampleTo).split(/[,;\n]+/).map(smpKey).filter(Boolean);if(!names.length)continue;
     let hpp=0,soap=0;for(const it of m.items||[]){const p=pm[it.productId];hpp+=(+it.qty||0)*(+p?.hpp||0);soap+=(+it.qty||0)*(+p?.pcs||0);}
@@ -1987,14 +1990,15 @@ function smpCreators(ch,a,b){
   /* creators who sold in the period without any recorded sample */
   const sent=new Set(list.map(c=>c.key)),free=[];for(const [k,r] of SL){if(sent.has(k))continue;const L=r.list.filter(x=>x.d>=a&&x.d<=b);if(L.length)free.push({key:k,n:L.length,g:L.reduce((t,x)=>t+x.g,0),comm:L.reduce((t,x)=>t+(x.c||0),0)});}
   free.sort((x,y)=>y.g-x.g);
-  return{list,free,salesKnown:SL.size};
+  for(const c of list){const x=TL.M.get(c.key);if(x){c.tt=x;}}
+  return{list,free,salesKnown:SL.size,TL};
 }
 function smpCreatorPanel(ch,a,b){
-  const {list,free}=smpCreators(ch,a,b),nm=ch===TT?"TikTok":"Shopee";
+  const {list,free,TL}=smpCreators(ch,a,b),nm=ch===TT?"TikTok":"Shopee";
   const nS=list.reduce((t,c)=>t+c.s.length,0),ok=list.filter(c=>c.st==="ok"),wait=list.filter(c=>c.st==="wait"),no=list.filter(c=>c.st==="no");
   const cost=list.reduce((t,c)=>t+c.cost,0),okG=ok.reduce((t,c)=>t+c.g,0),okN=ok.reduce((t,c)=>t+c.n,0),okCost=ok.reduce((t,c)=>t+c.cost,0);
   const pill={ok:'<span class="pill good">Menghasilkan</span>',wait:'<span class="pill warn">Tunggu</span>',no:'<span class="pill bad">Belum menjual</span>'};
-  const row=c=>`<tr><td>${esc(c.shown)}${c.manual?' <span class="pill">gudang</span>':""}${c.before?` <span class="hint">· sudah menjual sebelumnya</span>`:""}</td><td class="n">${num(c.s.length)}</td><td>${fdate(c.first)}${c.last!==c.first?"–"+fdate(c.last):""}</td><td class="n">${rp0(c.cost)}</td><td class="n">${c.n?num(c.n):"–"}</td><td class="n">${c.g?rp0(c.g):"–"}</td>${ch===SP?`<td class="n">${c.comm?rp0(c.comm):"–"}</td>`:""}<td class="n">${c.cost>0.5&&c.g?f2(c.g/c.cost)+"×":"–"}</td><td>${pill[c.st]}${c.st==="wait"?` <span class="hint">s/d ${fdate(c.end)}</span>`:""}</td></tr>`;
+  const row=c=>`<tr><td>${esc(c.shown)}${c.manual?' <span class="pill">gudang</span>':""}${c.before?` <span class="hint">· sudah menjual sebelumnya</span>`:""}${c.tt?` <span class="hint">· ${c.tt.vid||c.tt.live?`${num(c.tt.vid)} video${c.tt.live?`, ${num(c.tt.live)} LIVE`:""} dengan sampel`:"belum posting video"}${c.tt.gmv?`, GMV konten ${rp0(c.tt.gmv)}`:""}</span>`:""}</td><td class="n">${num(c.s.length)}</td><td>${fdate(c.first)}${c.last!==c.first?"–"+fdate(c.last):""}</td><td class="n">${rp0(c.cost)}</td><td class="n">${c.n?num(c.n):"–"}</td><td class="n">${c.g?rp0(c.g):"–"}</td>${ch===SP?`<td class="n">${c.comm?rp0(c.comm):"–"}</td>`:""}<td class="n">${c.cost>0.5&&c.g?f2(c.g/c.cost)+"×":"–"}</td><td>${pill[c.st]}${c.st==="wait"?` <span class="hint">s/d ${fdate(c.end)}</span>`:""}</td></tr>`;
   const head=`<thead><tr><th>Kreator</th><th class="n">Sampel</th><th>Dikirim</th><th class="n">Biaya sampel</th><th class="n">Pesanan ${SMP_WIN} hr</th><th class="n">Omzet ${SMP_WIN} hr</th>${ch===SP?'<th class="n">Komisi</th>':""}<th class="n">Omzet ÷ biaya</th><th>Status</th></tr></thead>`;
   const srt=(x,y)=>y.g-x.g||y.s.length-x.s.length;
   const noShow=no.sort((x,y)=>y.cost-x.cost),waitShow=wait.sort((x,y)=>x.end.localeCompare(y.end));
@@ -2008,13 +2012,21 @@ function smpCreatorPanel(ch,a,b){
   const freeTbl=free.length?`<details class="panel" style="margin:0"><summary><h3 style="display:inline">Affiliate yang menjual tanpa sampel tercatat (${num(free.length)})</h3></summary>
     <div class="tbl" style="margin-top:8px"><table><thead><tr><th>Kreator</th><th class="n">Pesanan</th><th class="n">Omzet</th>${ch===SP?'<th class="n">Komisi</th>':""}</tr></thead><tbody>${free.slice(0,30).map(f=>`<tr><td>${esc(f.key)}</td><td class="n">${num(f.n)}</td><td class="n">${rp0(f.g)}</td>${ch===SP?`<td class="n">${rp0(f.comm)}</td>`:""}</tr>`).join("")}</tbody></table></div>
     <p class="hint">Kreator ini menjual di periode ini tanpa sampel yang tercatat di aplikasi. Kandidat bagus untuk dikirimi sampel atau ditawari komisi lebih tinggi.</p></details>`:"";
+  const ttBox=ch===TT&&TL&&TL.per?(()=>{const R=[...TL.M.values()].filter(x=>x.from===TL.per.from&&x.to===TL.per.to),sent=R.filter(x=>x.sent>0),posted=sent.filter(x=>x.vid>0||x.live>0),gm=R.reduce((t,x)=>t+x.gmv,0),top=R.filter(x=>x.gmv>0).sort((x,y)=>y.gmv-x.gmv);
+    return`<details style="margin-top:12px" open><summary><b>Menurut TikTok · file Analisis sampel ${fdate(TL.per.from)} – ${fdate(TL.per.to)}</b></summary>
+    <div class="kpis" style="margin-top:8px"><div class="kpi"><span>Kreator dikirimi sampel</span><b>${num(sent.length)}</b><span>${num(sent.reduce((t,x)=>t+x.sent,0))} sampel terkirim · ${num(R.reduce((t,x)=>t+x.req,0))} permintaan</span></div>
+    <div class="kpi"><span>Yang memposting konten</span><b>${num(posted.length)}</b><span>${sent.length?lapPc(posted.length/sent.length):"–"} dari kreator yang dikirimi sampel</span></div>
+    <div class="kpi"><span>GMV konten (versi TikTok)</span><b>${rp0(gm)}</b><span>${num(top.length)} kreator menghasilkan GMV dari video/LIVE berisi sampel</span></div></div>
+    <div class="tbl"><table><thead><tr><th>Kreator</th><th class="n">Sampel terkirim di periode file</th><th class="n">Video</th><th class="n">LIVE</th><th class="n">GMV konten</th></tr></thead><tbody>${top.slice(0,30).map(x=>`<tr><td>${esc(x.u)}</td><td class="n">${num(x.sent)}</td><td class="n">${num(x.vid)}</td><td class="n">${num(x.live)}</td><td class="n">${rp0(x.gmv)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="hint">GMV konten = penjualan dari video/LIVE kreator yang menampilkan sampel, dihitung TikTok untuk seluruh periode file (tidak dibatasi 21 hari dan tidak dipotong biaya). Kreator dengan 0 sampel di periode file menerima sampelnya sebelum periode itu. Angka ini bisa berbeda dari kolom "Omzet 21 hr" di atas yang dihitung dari pesanan affiliate. Nama lengkap dari file ini juga dipakai untuk mengenali kreator yang username-nya disamarkan.</p></details>`;})():"";
   return`<div class="panel" id="lap-smpcr"><h3>Hasil sampel per kreator</h3>
   <p class="hint">Sampel yang dikirim ${fdate(a)} – ${fdate(b)}. Hasil = pesanan affiliate dari kreator yang sama, mulai hari sampel dikirim sampai ${SMP_WIN} hari setelahnya.</p>
   ${sum}
+  ${ttBox}
   ${ok.length?`<h3 style="margin-top:12px">Menghasilkan (${num(ok.length)})</h3>${tbl(ok.sort(srt),50)}`:""}
   ${waitShow.length?`<details style="margin-top:10px"><summary><b>Masih ditunggu, belum ${SMP_WIN} hari (${num(waitShow.length)})</b></summary>${tbl(waitShow,100)}</details>`:""}
   ${noShow.length?`<details style="margin-top:10px"><summary><b>Sudah ${SMP_WIN} hari, belum menjual (${num(noShow.length)})</b></summary>${tbl(noShow,100)}</details>`:""}
-  ${ch===TT?`<p class="hint" style="margin-top:10px"><b>Cara mencocokkan:</b> sampel TikTok = pesanan Rp0. Username pembeli di file TikTok disamarkan (mis. c***umu94), jadi dicocokkan ke kreator affiliate yang huruf depan dan belakangnya sama, dan hanya bila cocok dengan tepat satu kreator. Kreator yang belum pernah menjual tidak bisa diketahui nama lengkapnya, jadi tampil dengan nama samaran. Sampel yang dikirim dari gudang bisa ditulis username kreatornya di formulir Barang keluar.</p>`
+  ${ch===TT?`<p class="hint" style="margin-top:10px"><b>Cara mencocokkan:</b> sampel TikTok = pesanan Rp0. Username pembeli di file TikTok disamarkan (mis. c***umu94), jadi dicocokkan ke kreator affiliate yang huruf depan dan belakangnya sama, dan hanya bila cocok dengan tepat satu kreator. Nama juga dicocokkan ke daftar kreator dari file TikTok <b>Sample_Analysis_Creator_List</b> (impor lewat Laporan TikTok); kreator yang tidak ada di kedua sumber tetap tampil dengan nama samaran. Sampel yang dikirim dari gudang bisa ditulis username kreatornya di formulir Barang keluar.</p>`
    :`<p class="hint" style="margin-top:10px"><b>Sumber:</b> penjualan affiliate dari file SellerConversionReport (pesanan sah, tidak batal). Sampel diambil dari Barang keluar dengan "Sampel untuk platform" = Shopee dan kolom username diisi. Nama kreator harus sama dengan nama affiliate di Shopee.</p>`}
   </div>${freeTbl}`;
 }
@@ -2473,6 +2485,14 @@ function trimOld(x){if(x.kind!=="orders"||x.trimmed)return;x.trimmed=true;const 
   let n=0;for(const d of Object.keys(x.days))if(d<st){n+=x.days[d].length;delete x.days[d];if(x.cust)delete x.cust[d];}
   if(!n)return;x.old=n;x.oldBefore=st;x.n-=n;const ds=Object.keys(x.days).sort();x.from=ds[0]||x.from;x.cnt={};for(const l of Object.values(x.days))for(const e of l)x.cnt[e.s]=(x.cnt[e.s]||0)+1;}
 function parseGeneric(wb,name,ch){
+  /* TikTok "Sample Analysis – Creator List": every creator who got samples, kept in full (not cut at 150 rows) so samples can be named */
+  if(/sample[_ -]?analysis[_ -]?creator/i.test(name)){const rows0=sheetRows(wb.Sheets[wb.SheetNames[0]]).map(r=>r.map(clean));const hi=rows0.findIndex(r=>/creator name/i.test(r[0]||""));
+    if(hi>=0){const H=rows0[hi].map(h=>String(h).toLowerCase()),ix=k=>H.findIndex(h=>h.includes(k)),rp=v=>+String(v||"").replace(/[^0-9,-]/g,"").replace(",",".")||0;
+      const iG=ix("gmv"),iR=ix("diminta"),iS=ix("terkirim"),iP=ix("tingkat"),iV=ix("video"),iL=ix("live");
+      const rows=rows0.slice(hi+1).filter(r=>r[0]&&!/^total/i.test(r[0])).map(r=>({u:String(r[0]).trim(),gmv:rp(r[iG]),req:rp(r[iR]),sent:rp(r[iS]),post:rp(r[iP]),vid:rp(r[iV]),live:rp(r[iL])})).filter(x=>x.gmv||x.req||x.sent||x.vid||x.live);
+      const per=periodFromName(name)||[today(),today()];
+      return{kind:"report",ch:TT,rkind:"ttsamplecr",name,label:"Analisis sampel per kreator (TikTok)",rows,summary:{n:rows.length},from:per[0],to:per[1],analytics:true,
+        note:`${num(rows.length)} kreator · ${num(rows.filter(x=>x.sent>0).length)} dikirimi sampel · GMV konten Rp${num(rows.reduce((t,x)=>t+x.gmv,0))}. Dipakai untuk menampilkan nama lengkap kreator di Hasil sampel per kreator`};}}
   const per=periodFromName(name)||[today(),today()],sheets=[];
   for(const sn of wb.SheetNames.slice(0,4)){const rows=sheetRows(wb.Sheets[sn]).map(r=>r.map(clean)).filter(r=>r.some(c=>c));if(!rows.length)continue;
     const hi=rows.findIndex(r=>r.filter(Boolean).length>=3);const head=(hi<0?rows[0]:rows[hi]).slice(0,25),body=rows.slice((hi<0?0:hi)+1,(hi<0?0:hi)+151).map(r=>r.slice(0,25));sheets.push({sheet:sn,head,body,more:Math.max(0,rows.length-(hi+1)-150)});}
@@ -2665,7 +2685,7 @@ function impHtml(busy){
     }else if(x.kind==="report"&&x.rkind==="shopeebill"){const t=k=>x.rows.reduce((a,r)=>a+(+r[k]||0),0);d=`<div>${fdate(x.from)} – ${fdate(x.to)} · pemakaian iklan ${rp(t("spend"))} · isi saldo dari Saldo Penjual ${rp(t("top")+t("auto"))} · isi saldo otomatis dari penghasilan ${rp(t("pengh"))}.</div><div class="hint">Biaya iklan Shopee per hari diambil dari file ini (menggantikan pembagian rata laporan iklan untuk tanggal yang sama). Isi saldo dicatat sebagai pindah dana dari Saldo Shopee ke Saldo Iklan Shopee, bukan beban, jadi tidak dobel.</div>`;
     }else if(x.kind==="report"&&x.rkind==="shopeeads"){const sp=x.rows.reduce((a,r)=>a+r.spend,0),g=x.rows.reduce((a,r)=>a+r.gmv,0);d=`<div>${fdate(x.from)} – ${fdate(x.to)} · ${num(x.rows.length)} kampanye · biaya ${rp(sp)} · omzet dari iklan ${rp(g)}.</div><div class="hint">Biaya ini menjadi biaya Iklan Shopee di laba rugi (dibagi rata per hari periode). Top-up saldo iklan diperlakukan sebagai uang muka di rekening Saldo Iklan Shopee, jadi tidak dobel.</div>`;
     }else if(x.kind==="report"&&x.rkind==="shopeeaff"){d=`<div>${fdate(x.from)} – ${fdate(x.to)} · ${num(x.rows.length)} pesanan affiliate. Untuk analitik saja: komisi yang benar-benar dipotong sudah tercatat dari file penghasilan (Biaya Komisi AMS).</div>`;
-    }else if(x.kind==="report"&&x.analytics){d=`<div>${fdate(x.from)} – ${fdate(x.to)}${x.rows.length?` · ${num(x.rows.length)} baris`:""}.</div><div class="hint">Untuk analitik saja (tab Iklan & Analitik), tidak masuk laba rugi, stok, atau saldo, jadi tidak ada yang terhitung dua kali.</div>`;
+    }else if(x.kind==="report"&&x.analytics){d=`<div>${fdate(x.from)} – ${fdate(x.to)}${x.note?` · ${x.note}`:x.rows.length?` · ${num(x.rows.length)} baris`:""}.</div><div class="hint">Untuk analitik saja (tab Iklan & Analitik), tidak masuk laba rugi, stok, atau saldo, jadi tidak ada yang terhitung dua kali.</div>`;
     }else if(x.kind==="report"){d=`<div>${fdate(x.from)} – ${fdate(x.to)} · ${num(x.rows.length)} baris${x.summary?.total?` (dari ${num(x.summary.total)} materi, disimpan yang ada biaya atau penjualannya, maks. 200)`:""}.</div>`;}
     else if(x.kind==="adsdaily"){d=`<div>${fdate(x.from)} – ${fdate(x.to)} · ${num(x.days.length)} hari, biaya ${rp(x.days.reduce((a,v)=>a+v.spend,0))}.</div>`;}
     else d=`<div class="hint">${esc(x.why)}</div>`;
