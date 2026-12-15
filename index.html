@@ -2556,7 +2556,9 @@ function parseIncome(wb,name){
       for(const k of TOP){const v=-nv(r[k]);if(v){c[k]=v;cs+=v;}}
       if(Math.abs(f-cs)>=0.5)c["Biaya lain (selisih rincian)"]=f-cs;
       const a=Object.entries(c).filter(([k])=>/GMV Max/i.test(k)).reduce((x,[,v])=>x+v,0);
-      d.rows.push({i:id,od:ymd(r["Waktu pemesanan"]),st,f,a,c,fa:Object.entries(c).filter(([k])=>/afiliasi/i.test(k)).reduce((x,[,v])=>x+v,0)});}
+      /* one order can have several rows paid the same day (e.g. an extra ongkir row for a weight difference): add them into one row */
+      const nr={i:id,od:ymd(r["Waktu pemesanan"]),st,f,a,c,fa:Object.entries(c).filter(([k])=>/afiliasi/i.test(k)).reduce((x,[,v])=>x+v,0)},ex=d.rows.find(x=>x.i===id);
+      if(ex){ex.st+=nr.st;ex.f+=nr.f;ex.a+=nr.a;ex.fa+=nr.fa;for(const [k,v] of Object.entries(nr.c))ex.c[k]=(ex.c[k]||0)+v;}else d.rows.push(nr);}
     else{const a={i:id,type:clean(r["Jenis transaksi"]),amt:st,rel:clean(r["ID pesanan terkait"]).replace("/","")};d.adj.push(a);adjs.push({...a,date:pd});}}
   /* "Earnings" rows are TikTok crediting the seller balance (same totals as the order detail), not bank withdrawals */
   const earn=wd.filter(w=>/^(Earnings|GMV Pay)/i.test(clean(w["Jenis transaksi"]))).reduce((a,w)=>a+nv(w["Total"]),0);
